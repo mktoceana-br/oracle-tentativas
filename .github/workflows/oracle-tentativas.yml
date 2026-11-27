@@ -1,0 +1,43 @@
+name: Tentar criar máquina Oracle
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+concurrency: oracle-tentativas
+jobs:
+  tentar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configurar acesso à Oracle
+        run: |
+          pip install oci-cli --quiet
+          mkdir -p ~/.oci
+          echo "${{ secrets.OCI_KEY }}" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=${{ secrets.OCI_USER }}
+          fingerprint=${{ secrets.OCI_FINGERPRINT }}
+          tenancy=${{ secrets.OCI_TENANCY }}
+          region=${{ secrets.OCI_REGION }}
+          key_file=~/.oci/key.pem
+          EOF
+          chmod 600 ~/.oci/config
+
+      - name: A máquina já existe?
+        id: check
+        run: |
+          N=$(oci compute instance list --compartment-id "${{ secrets.OCI_TENANCY }}" \
+            --query "length(data[?\"lifecycle-state\"!='TERMINATED'])" --raw-output 2>/dev/null)
+          N=${N:-0}
+          echo "Máquinas ativas: $N"
+          echo "n=$N" >> $GITHUB_OUTPUT
+
+      - name: Tentar criar pelo stack
+        if: steps.check.outputs.n == '0'
+        run: |
+          oci resource-manager job create-apply-job \
+            --stack-id "${{ secrets.OCI_STACK_ID }}" \
+            --execution-plan-strategy AUTO_APPROVED \
+            --query 'data.id' --raw-output
+          echo "Tentativa enviada. Resultado em Resource Manager → Stacks → waha-oceana → Jobs."
